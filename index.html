@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>FunControlSystemsByHamza – ζ & ωn Visualizer</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f5f5f5;
+    }
+    #container {
+      display: flex;
+      height: 100vh;
+    }
+    #controls {
+      width: 300px;
+      background: #ffffff;
+      border-right: 1px solid #ddd;
+      padding: 16px;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+    }
+    #controls h1 {
+      font-size: 18px;
+      margin: 0 0 4px;
+    }
+    #controls h2 {
+      font-size: 14px;
+      margin: 0 0 10px;
+      color: #666;
+    }
+    #scenarioButtons {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .scenario-btn {
+      flex: 1;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid #888;
+      background: #fafafa;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .scenario-btn.active {
+      background: #2a7ae2;
+      color: #fff;
+      border-color: #2a7ae2;
+    }
+    #scenarioDesc {
+      font-size: 13px;
+      margin-bottom: 8px;
+      padding: 6px 8px;
+      background: #f0f4ff;
+      border-radius: 6px;
+    }
+    .slider-group {
+      margin-top: 10px;
+    }
+    .slider-group label {
+      font-size: 13px;
+      display: block;
+      margin-bottom: 2px;
+    }
+    .slider-group input[type="range"] {
+      width: 100%;
+    }
+    #playBtn {
+      margin-top: 10px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid #888;
+      background: #fafafa;
+      cursor: pointer;
+      font-size: 13px;
+      width: 100%;
+    }
+    #playBtn:hover {
+      background: #e8f0ff;
+    }
+    #zetaInfo {
+      font-size: 12px;
+      color: #555;
+      margin-top: 8px;
+      min-height: 40px;
+    }
+    #visuals {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding: 12px;
+      box-sizing: border-box;
+      gap: 8px;
+    }
+    canvas {
+      background: #ffffff;
+      border-radius: 8px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.1);
+    }
+    #animCanvas {
+      flex: 1;
+    }
+    #plotCanvas {
+      flex: 1;
+    }
+  </style>
+</head>
+<body>
+  <div id="container">
+    <div id="controls">
+      <h1>FunControlSystemsByHamza</h1>
+      <h2>ζ &amp; ω<sub>n</sub> – Second Order System</h2>
+
+      <div id="scenarioButtons">
+        <button id="btnMass" class="scenario-btn active">
+          Mass–Spring Step
+        </button>
+        <button id="btnRuler" class="scenario-btn">
+          Cantilever Ruler
+        </button>
+      </div>
+
+      <div id="scenarioDesc">
+        Mass–spring–damper: block attached to a wall by a spring and damper.<br>
+        Step input: desired position = 1 (unit step).<br>
+        Tune ζ and ω<sub>n</sub> and watch the motion.
+      </div>
+
+      <div class="slider-group">
+        <label for="zeta">Damping ratio ζ:
+          <span id="zetaVal"></span>
+        </label>
+        <input type="range" id="zeta" min="0" max="2" step="0.05" value="0.3" />
+      </div>
+
+      <div class="slider-group">
+        <label for="wn">Natural frequency ω<sub>n</sub> [rad/s]:
+          <span id="wnVal"></span>
+        </label>
+        <input type="range" id="wn" min="0.5" max="5" step="0.1" value="2" />
+      </div>
+
+      <button id="playBtn">▶ Play / Re-run Animation</button>
+
+      <div id="zetaInfo"></div>
+    </div>
+
+    <div id="visuals">
+      <canvas id="animCanvas"></canvas>
+      <canvas id="plotCanvas"></canvas>
+    </div>
+  </div>
+
+  <script>
+    // ===== Canvas setup =====
+    const animCanvas = document.getElementById("animCanvas");
+    const plotCanvas = document.getElementById("plotCanvas");
+    const animCtx = animCanvas.getContext("2d");
+    const plotCtx = plotCanvas.getContext("2d");
+
+    function resizeCanvases() {
+      const visuals = document.getElementById("visuals");
+      animCanvas.width = visuals.clientWidth - 16;
+      animCanvas.height = Math.floor((visuals.clientHeight - 16) / 2);
+      plotCanvas.width = visuals.clientWidth - 16;
+      plotCanvas.height = Math.floor((visuals.clientHeight - 16) / 2);
+    }
+    window.addEventListener("resize", () => {
+      resizeCanvases();
+      if (currentSim) drawFrame(currentSim, currentIndex);
+    });
+    resizeCanvases();
+
+    // ===== UI elements =====
+    const btnMass   = document.getElementById("btnMass");
+    const btnRuler  = document.getElementById("btnRuler");
+    const zetaSlider = document.getElementById("zeta");
+    const wnSlider   = document.getElementById("wn");
+    const zetaVal  = document.getElementById("zetaVal");
+    const wnVal    = document.getElementById("wnVal");
+    const playBtn  = document.getElementById("playBtn");
+    const scenarioDesc = document.getElementById("scenarioDesc");
+    const zetaInfo = document.getElementById("zetaInfo");
+
+    let currentMode = "mass"; // "mass" | "ruler"
+
+    function updateSliderLabels() {
+      const z = parseFloat(zetaSlider.value);
+      const wn = parseFloat(wnSlider.value);
+      zetaVal.textContent = z.toFixed(2);
+      wnVal.textContent   = wn.toFixed(2);
+
+      let classification;
+      if (z === 0) classification = "Undamped (pure oscillation)";
+      else if (z > 0 && z < 1) classification = "Underdamped (oscillatory, decaying)";
+      else if (z === 1) classification = "Critically damped (fastest non-oscillatory)";
+      else if (z > 1) classification = "Overdamped (slow, no oscillation)";
+      else classification = "";
+
+      zetaInfo.innerHTML =
+        "<b>Damping ratio:</b> ζ = " + z.toFixed(2) + " → " + classification +
+        "<br><b>Natural frequency:</b> ω<sub>n</sub> = " + wn.toFixed(2) +
+        " rad/s (sets speed of response).";
+    }
+
+    zetaSlider.addEventListener("input", updateSliderLabels);
+    wnSlider.addEventListener("input", updateSliderLabels);
+
+    // ===== Simulation (second-order) =====
+    // Normalized form:
+    //   x'' + 2ζωn x' + ωn^2 x = ωn^2 u(t)
+    // For mass-spring step: u(t) = 1, x(0)=0, x'(0)=0
+    // For ruler free vib: u(t) = 0, x(0)=1, x'(0)=0
+
+    function simulateSecondOrder(zeta, wn, mode) {
+      const T  = 8;      // seconds
+      const dt = 0.01;   // time step
+      const steps = Math.floor(T / dt) + 1;
+
+      const t = new Array(steps);
+      const x = new Array(steps);
+
+      let pos, vel;
+      if (mode === "mass") {
+        pos = 0; // step from 0 to 1
+        vel = 0;
+      } else {
+        pos = 1; // initial deflection for ruler
+        vel = 0;
+      }
+
+      for (let i = 0; i < steps; i++) {
+        const ti = i * dt;
+        t[i] = ti;
+
+        const u = (mode === "mass") ? 1 : 0;
+        const xddot = wn*wn*(u - pos) - 2*zeta*wn*vel;
+
+        pos += dt * vel;
+        vel += dt * xddot;
+
+        x[i] = pos;
+      }
+
+      return { t, x };
+    }
+
+    // ===== Animation state =====
+    let currentSim = null;
+    let currentIndex = 0;
+    let animReq = null;
+
+    function startAnimation(simData) {
+      currentSim = simData;
+      currentIndex = 0;
+      if (animReq !== null) cancelAnimationFrame(animReq);
+      animate();
+    }
+
+    function animate() {
+      if (!currentSim) return;
+      drawFrame(currentSim, currentIndex);
+      currentIndex++;
+      if (currentIndex < currentSim.t.length) {
+        animReq = requestAnimationFrame(animate);
+      }
+    }
+
+    // ===== Drawing per-mode =====
+    function drawFrame(simData, idx) {
+      if (!simData) return;
+      const k = Math.min(idx, simData.t.length - 1);
+      if (currentMode === "mass") {
+        drawMassSpringFrame(simData, k);
+      } else {
+        drawRulerFrame(simData, k);
+      }
+    }
+
+    // ---- Mass–spring animation ----
+    function drawMassSpringFrame(simData, k) {
+      const {t, x} = simData;
+      const n = t.length;
+      const ctxA = animCtx;
+      const W = animCanvas.width;
+      const H = animCanvas.height;
+
+      ctxA.clearRect(0, 0, W, H);
+
+      const xMin = Math.min(0, ...x);
+      const xMax = Math.max(1.2, ...x);
+
+      // Ground and wall
+      const baseY = H * 0.7;
+      ctxA.strokeStyle = "#444";
+      ctxA.lineWidth = 2;
+      ctxA.beginPath();
+      ctxA.moveTo(W*0.1, baseY);
+      ctxA.lineTo(W*0.9, baseY);
+      ctxA.stroke();
+
+      // Left wall
+      ctxA.beginPath();
+      ctxA.moveTo(W*0.1, baseY);
+      ctxA.lineTo(W*0.1, baseY - 120);
+      ctxA.stroke();
+
+      // Target position line (x=1)
+      const blockBaseX0 = W*0.2;
+      const scale = (W*0.5) / (xMax - xMin);
+      const targetX = blockBaseX0 + (1 - xMin)*scale;
+      ctxA.setLineDash([4,4]);
+      ctxA.strokeStyle = "#999";
+      ctxA.beginPath();
+      ctxA.moveTo(targetX, baseY - 80);
+      ctxA.lineTo(targetX, baseY + 10);
+      ctxA.stroke();
+      ctxA.setLineDash([]);
+      ctxA.fillStyle = "#666";
+      ctxA.font = "12px sans-serif";
+      ctxA.fillText("Step input x=1", targetX - 40, baseY - 88);
+
+      // Current block position
+      const xk = x[k];
+      const blockX = blockBaseX0 + (xk - xMin)*scale;
+      const blockY = baseY - 40;
+      const blockW = 60;
+      const blockH = 40;
+
+      // Spring (simple zig-zag)
+      const springStartX = W*0.1;
+      const springEndX   = blockX - blockW/2;
+      const springY      = baseY - 20;
+      const coils = 6;
+      const springLen = springEndX - springStartX;
+      ctxA.strokeStyle = "#888";
+      ctxA.lineWidth = 2;
+      ctxA.beginPath();
+      ctxA.moveTo(springStartX, springY);
+      for (let i=1; i<=coils; i++) {
+        const x1 = springStartX + (springLen*i)/coils;
+        const y1 = springY + ((i%2===0)? -10: 10);
+        ctxA.lineTo(x1, y1);
+      }
+      ctxA.lineTo(springEndX, springY);
+      ctxA.stroke();
+
+      // Block
+      ctxA.fillStyle = "#4da6ff";
+      ctxA.strokeStyle = "#222";
+      ctxA.lineWidth = 2;
+      ctxA.beginPath();
+      ctxA.roundRect(blockX - blockW/2, blockY - blockH, blockW, blockH, 6);
+      ctxA.fill();
+      ctxA.stroke();
+
+      // Time label
+      ctxA.fillStyle = "#000";
+      ctxA.font = "12px sans-serif";
+      ctxA.fillText(`t = ${t[k].toFixed(2)} s`, W*0.7, H*0.2);
+      ctxA.fillText(`x(t) ≈ ${xk.toFixed(2)}`, W*0.7, H*0.2 + 16);
+
+      drawTimePlot(simData, k, "Displacement x(t)");
+    }
+
+    // ---- Ruler animation ----
+    function drawRulerFrame(simData, k) {
+      const {t, x} = simData;
+      const ctxA = animCtx;
+      const W = animCanvas.width;
+      const H = animCanvas.height;
+
+      ctxA.clearRect(0, 0, W, H);
+
+      const xMin = Math.min(...x);
+      const xMax = Math.max(...x);
+      const mag  = Math.max(Math.abs(xMin), Math.abs(xMax), 0.1);
+
+      // Desk
+      const deskY = H * 0.75;
+      ctxA.strokeStyle = "#444";
+      ctxA.lineWidth = 3;
+      ctxA.beginPath();
+      ctxA.moveTo(W*0.15, deskY);
+      ctxA.lineTo(W*0.85, deskY);
+      ctxA.stroke();
+      ctxA.font = "12px sans-serif";
+      ctxA.fillStyle = "#555";
+      ctxA.fillText("Desk / Table", W*0.16, deskY - 6);
+
+      // Clamp position
+      const clampX = W*0.5;
+      const clampHeight = 20;
+      ctxA.fillStyle = "#999";
+      ctxA.fillRect(clampX - 12, deskY - clampHeight, 24, clampHeight);
+
+      // Ruler parameters
+      const rulerLength = H * 0.4;
+      const baseX = clampX;
+      const baseY = deskY - clampHeight;
+      const tipX0 = clampX;
+      const tipY0 = baseY - rulerLength;
+
+      // Current deflection x(k) mapped to horizontal tip shift
+      const xk = x[k];
+      const maxTipShift = W * 0.15;
+      const tipShift = (xk / mag) * maxTipShift;
+
+      const tipX = tipX0 + tipShift;
+      const tipY = tipY0;
+
+      // Draw ruler as a curved polyline (simple)
+      const segments = 8;
+      ctxA.strokeStyle = "#4da6ff";
+      ctxA.lineWidth = 4;
+      ctxA.beginPath();
+      for (let i=0; i<=segments; i++) {
+        const s = i/segments;
+        const xi = baseX + tipShift * s * s; // more bend near tip
+        const yi = baseY - s * rulerLength;
+        if (i === 0) ctxA.moveTo(xi, yi);
+        else ctxA.lineTo(xi, yi);
+      }
+      ctxA.stroke();
+
+      // Tip mass marker
+      ctxA.fillStyle = "#2a7ae2";
+      ctxA.beginPath();
+      ctxA.arc(tipX, tipY, 6, 0, 2*Math.PI);
+      ctxA.fill();
+
+      // Labels
+      ctxA.fillStyle = "#000";
+      ctxA.font = "12px sans-serif";
+      ctxA.fillText(`t = ${t[k].toFixed(2)} s`, W*0.7, H*0.2);
+      ctxA.fillText(`Tip deflection ≈ ${xk.toFixed(2)}`, W*0.7, H*0.2+16);
+
+      drawTimePlot(simData, k, "Tip deflection x(t)");
+    }
+
+    // ---- Generic time plot ----
+    function drawTimePlot(simData, k, ylabel) {
+      const {t, x} = simData;
+      const n = t.length;
+      const ctxP = plotCtx;
+      const Wp = plotCanvas.width;
+      const Hp = plotCanvas.height;
+
+      ctxP.clearRect(0, 0, Wp, Hp);
+
+      const xMin = Math.min(...x, 0);
+      const xMax = Math.max(...x, 1);
+
+      // Axes
+      ctxP.strokeStyle = "#444";
+      ctxP.lineWidth = 1;
+      ctxP.beginPath();
+      ctxP.moveTo(40, 10);
+      ctxP.lineTo(40, Hp - 30);
+      ctxP.lineTo(Wp - 10, Hp - 30);
+      ctxP.stroke();
+
+      ctxP.fillStyle = "#000";
+      ctxP.font = "12px sans-serif";
+      ctxP.fillText(ylabel, 6, 16);
+      ctxP.fillText("Time (s)", Wp - 60, Hp - 10);
+
+      // Reference line x=1 for step (only if mass mode)
+      if (currentMode === "mass") {
+        ctxP.strokeStyle = "#999";
+        ctxP.setLineDash([4,4]);
+        const yRef = (Hp - 30) - (1 - xMin)/(xMax - xMin)*(Hp - 60);
+        ctxP.beginPath();
+        ctxP.moveTo(40, yRef);
+        ctxP.lineTo(Wp - 10, yRef);
+        ctxP.stroke();
+        ctxP.setLineDash([]);
+      }
+
+      // Output curve up to k
+      ctxP.strokeStyle = "#2a7ae2";
+      ctxP.lineWidth = 2;
+      ctxP.beginPath();
+      for (let i=0; i<=k; i++) {
+        const xi = 40 + (t[i]/t[n-1])*(Wp - 60);
+        const yi = (Hp - 30) - (x[i] - xMin)/(xMax - xMin)*(Hp - 60);
+        if (i === 0) ctxP.moveTo(xi, yi);
+        else ctxP.lineTo(xi, yi);
+      }
+      ctxP.stroke();
+    }
+
+    // ===== Scenario switching =====
+    function setActiveScenario(mode) {
+      currentMode = mode;
+      btnMass.classList.toggle("active", mode === "mass");
+      btnRuler.classList.toggle("active", mode === "ruler");
+
+      if (mode === "mass") {
+        scenarioDesc.innerHTML =
+          "Mass–spring–damper: block attached to a wall by a spring and damper.<br>" +
+          "Step input: desired position = 1 (unit step).<br>" +
+          "Tune ζ and ω<sub>n</sub> and watch how the block moves.";
+      } else {
+        scenarioDesc.innerHTML =
+          "Cantilever ruler: a scale or ruler clamped to the desk, pulled and released.<br>" +
+          "Free vibration: initial deflection x(0)=1, no external force.<br>" +
+          "Tune ζ and ω<sub>n</sub> and see how fast oscillations die out.";
+      }
+    }
+
+    btnMass.addEventListener("click", () => {
+      setActiveScenario("mass");
+      const z = parseFloat(zetaSlider.value);
+      const wn = parseFloat(wnSlider.value);
+      const sim = simulateSecondOrder(z, wn, "mass");
+      startAnimation(sim);
+    });
+
+    btnRuler.addEventListener("click", () => {
+      setActiveScenario("ruler");
+      const z = parseFloat(zetaSlider.value);
+      const wn = parseFloat(wnSlider.value);
+      const sim = simulateSecondOrder(z, wn, "ruler");
+      startAnimation(sim);
+    });
+
+    // ===== Play button =====
+    playBtn.addEventListener("click", () => {
+      const z = parseFloat(zetaSlider.value);
+      const wn = parseFloat(wnSlider.value);
+      const sim = simulateSecondOrder(z, wn, currentMode);
+      startAnimation(sim);
+    });
+
+    // ===== Init =====
+    updateSliderLabels();
+    const initialSim = simulateSecondOrder(
+      parseFloat(zetaSlider.value),
+      parseFloat(wnSlider.value),
+      currentMode
+    );
+    startAnimation(initialSim);
+  </script>
+</body>
+</html>
